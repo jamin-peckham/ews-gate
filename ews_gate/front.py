@@ -1,6 +1,6 @@
 """Trusted front: identity from an identity-aware proxy (Pomerium) instead of a gate token.
 
-Pomerium signs an `X-Pomerium-Assertion` JWT (ES256) for every request it forwards,
+Pomerium signs an `X-Pomerium-Jwt-Assertion` JWT (ES256) for every request it forwards,
 carrying the signed-in user's email. The gate verifies the signature against the
 front's *public* key, the audience (the route's host) and expiry, then maps the email
 to the denizen whose `email` matches. A forged or replayed-elsewhere header fails
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 import jwt
 
 log = logging.getLogger("ews_gate")
-HEADER = b"x-pomerium-assertion"
+HEADER = b"x-pomerium-jwt-assertion"   # pomerium internal/httputil/headers.go (HeaderPomeriumJWTAssertion)
 
 
 @dataclass(frozen=True)

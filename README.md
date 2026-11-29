@@ -19,7 +19,7 @@ in the Dockerfile and used as a library, not forked:
 - **Cost:** ~80 MiB for the whole gate (measured with 2 denizens), not ~80 MiB per denizen.
 
 - **Trusted front (optional):** behind an identity-aware proxy (Pomerium), the gate takes identity from its signed
-  `X-Pomerium-Assertion` (ES256, audience + expiry checked against the front's public key in `[front]`) and maps the
+  `X-Pomerium-Jwt-Assertion` (ES256, audience + expiry checked against the front's public key in `[front]`) and maps the
   email to a denizen. A present assertion must verify; it never falls back to a token. Direct callers still use tokens.
 
 ## Run

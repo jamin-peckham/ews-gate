@@ -36,13 +36,13 @@ H={"accept":"application/json, text/event-stream","content-type":"application/js
 def call(extra):
     logs.clear(); r=httpx.post("http://127.0.0.1:18090/mcp", json=INIT, headers={**H, **extra}); return r.status_code, [l for l in logs if "denizen=" in l]
 cases = {
- "valid alice": {"x-pomerium-assertion": tok()},
- "valid bob (case)": {"x-pomerium-assertion": tok(email="BOB@x.invalid")},
- "wrong key": {"x-pomerium-assertion": tok(key=other)},
- "wrong audience": {"x-pomerium-assertion": tok(aud="evil.example.net")},
- "expired": {"x-pomerium-assertion": tok(exp=-120)},
- "unknown email": {"x-pomerium-assertion": tok(email="eve@x.invalid")},
- "bad assertion + bob's bearer": {"x-pomerium-assertion": "garbage", "authorization": "Bearer will-not-be-used"},
- "garbage": {"x-pomerium-assertion": "not.a.jwt"},
+ "valid alice": {"x-pomerium-jwt-assertion": tok()},
+ "valid bob (case)": {"x-pomerium-jwt-assertion": tok(email="BOB@x.invalid")},
+ "wrong key": {"x-pomerium-jwt-assertion": tok(key=other)},
+ "wrong audience": {"x-pomerium-jwt-assertion": tok(aud="evil.example.net")},
+ "expired": {"x-pomerium-jwt-assertion": tok(exp=-120)},
+ "unknown email": {"x-pomerium-jwt-assertion": tok(email="eve@x.invalid")},
+ "bad assertion + bob's bearer": {"x-pomerium-jwt-assertion": "garbage", "authorization": "Bearer will-not-be-used"},
+ "garbage": {"x-pomerium-jwt-assertion": "not.a.jwt"},
 }
 for n, hdr in cases.items(): print(f"{n:30s}", *call(hdr))

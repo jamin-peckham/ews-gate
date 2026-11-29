@@ -148,8 +148,13 @@ class Gate:
             if auth[:7].lower() == b"bearer ":
                 tenant = self._tenants.get(hashlib.sha256(auth[7:].strip()).hexdigest())
         if tenant is None:
-            log.info("denied path=%s", path)
-            await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", b"Bearer")])
+            seen = sorted(k.decode() for k in headers if k.startswith(b"x-pomerium") or k == b"authorization")
+            log.info("denied path=%s via=%s headers=%s", path, via, ",".join(seen) or "-")
+            if via == "front":
+                # 403, not 401: a front (Pomerium) reads a backend's 401 as "go find this backend's OAuth" and hangs.
+                await _plain(send, 403, b"Forbidden\n")
+            else:
+                await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", b"Bearer")])
             return
         name, _, app = tenant
         if path != "/mcp":
