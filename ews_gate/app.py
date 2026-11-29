@@ -30,6 +30,7 @@ from outlook_mcp.tool_specs import TOOL_SPECS
 
 from . import config as gate_config
 from .files import bytes_only
+from .front import HEADER
 from .guard import LockoutGuard
 
 log = logging.getLogger("ews_gate")
@@ -94,9 +95,12 @@ class Gate:
     PUBLIC = {"/healthz", "/livez"}
     # /healthz says the process is up; it never names denizens or touches Exchange.
 
-    def __init__(self, tenants: dict[str, tuple[str, Any, Any]]) -> None:
+    def __init__(self, tenants: dict[str, tuple[str, Any, Any]], front: Any = None,
+                 by_email: dict[str, tuple[str, Any, Any]] | None = None) -> None:
         # token sha256 -> (denizen name, FastMCP server, its ASGI app)
         self._tenants = tenants
+        self._front = front                # trusted identity-aware proxy, or None
+        self._by_email = by_email or {}    # verified email -> same tuple
 
     @contextlib.asynccontextmanager
     async def _running(self):
@@ -127,10 +131,22 @@ class Gate:
         if path in self.PUBLIC:
             await _plain(send, 200, b"ok\n")
             return
-        auth = dict(scope.get("headers") or []).get(b"authorization", b"")
+        headers = dict(scope.get("headers") or [])
         tenant = None
-        if auth[:7].lower() == b"bearer ":
-            tenant = self._tenants.get(hashlib.sha256(auth[7:].strip()).hexdigest())
+        via = "token"
+        assertion = headers.get(HEADER)
+        if assertion is not None:
+            # A front's assertion is all-or-nothing: if it's present it must verify, and
+            # it never falls back to the Authorization header (that's the front's own token).
+            via = "front"
+            email = self._front.email(assertion) if self._front else None
+            tenant = self._by_email.get(email) if email else None
+            if email and tenant is None:
+                log.info("front: %s is not a denizen", email.split("@")[0][:2] + "…")
+        else:
+            auth = headers.get(b"authorization", b"")
+            if auth[:7].lower() == b"bearer ":
+                tenant = self._tenants.get(hashlib.sha256(auth[7:].strip()).hexdigest())
         if tenant is None:
             log.info("denied path=%s", path)
             await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", b"Bearer")])
@@ -139,19 +155,23 @@ class Gate:
         if path != "/mcp":
             await _plain(send, 404, b"Not found\n")
             return
-        log.info("denizen=%s method=%s", name, scope.get("method"))
+        log.info("denizen=%s via=%s method=%s", name, via, scope.get("method"))
         await app(scope, receive, send)
 
 
 def build_gate(config_path: str) -> Gate:
     cfg = gate_config.load(config_path)
     specs = bytes_only(list(TOOL_SPECS))
-    tenants = {}
+    tenants, by_email = {}, {}
     for d in cfg.denizens:
         server = build_tenant(cfg, d, specs)
-        tenants[d.token_sha256] = (d.name, server, server.streamable_http_app())
-    log.info("ews-gate: %d denizens, %d tools each", len(tenants), len(specs))
-    return Gate(tenants)
+        entry = (d.name, server, server.streamable_http_app())
+        tenants[d.token_sha256] = entry
+        if d.email:
+            by_email[d.email.lower()] = entry
+    log.info("ews-gate: %d denizens, %d tools each, front %s", len(tenants), len(specs),
+             "on" if cfg.front else "off")
+    return Gate(tenants, front=cfg.front, by_email=by_email)
 
 
 def main() -> None:

@@ -18,6 +18,10 @@ in the Dockerfile and used as a library, not forked:
   costs AD one failed attempt, not one per tool call. Other denizens are unaffected.
 - **Cost:** ~80 MiB for the whole gate (measured with 2 denizens), not ~80 MiB per denizen.
 
+- **Trusted front (optional):** behind an identity-aware proxy (Pomerium), the gate takes identity from its signed
+  `X-Pomerium-Assertion` (ES256, audience + expiry checked against the front's public key in `[front]`) and maps the
+  email to a denizen. A present assertion must verify; it never falls back to a token. Direct callers still use tokens.
+
 ## Run
     ews-gate token            # prints {"token": ..., "token_sha256": ...}; token to the denizen, hash to gate.toml
     EWS_GATE_CONFIG=/etc/ews-gate/gate.toml ews-gate    # serves /mcp and /healthz on :8080
