@@ -9,6 +9,7 @@
     username = "lichen2@example.net"     # DOMAIN\\user or UPN
     email = "lichen@example.net"         # optional: the mailbox's SMTP address (Exchange's business)
     front_emails = ["me@example.net"]    # optional: identities a trusted front may vouch for (default: [email])
+    send_allow = ["jamin@example.net", "@example.net"]   # optional: who mail may go to (absent = anyone)
     token_sha256 = "<hex>"               # sha256 of the caller's bearer token; never the token
     password_file = "/run/secrets/ews/lichen"   # or password_env = "VAR"
 
@@ -25,6 +26,8 @@ from pathlib import Path
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
+ADDR = re.compile(r"^[^@\s]+@[a-z0-9.-]+\.[a-z]{2,}$")
+DOMAIN = re.compile(r"^@[a-z0-9.-]+\.[a-z]{2,}$")
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,7 @@ class Denizen:
     password_file: str | None = None
     password_env: str | None = None
     front_emails: tuple[str, ...] = ()
+    send_allow: tuple[str, ...] | None = None   # None = unrestricted
 
     def password(self) -> str:
         if self.password_file:
@@ -76,6 +80,8 @@ def load(path: str | os.PathLike[str]) -> Config:
             password_file=entry.get("password_file"),
             password_env=entry.get("password_env"),
             front_emails=tuple(e.lower() for e in entry.get("front_emails") or ()),
+            send_allow=(None if entry.get("send_allow") is None
+                        else tuple(a.strip().lower() for a in entry["send_allow"])),
         )
         if not NAME.match(d.name):
             raise SystemExit(f"ews-gate: bad denizen name {d.name!r}")
@@ -83,6 +89,9 @@ def load(path: str | os.PathLike[str]) -> Config:
             raise SystemExit(f"ews-gate: {d.name}: token_sha256 must be 64 hex chars")
         if bool(d.password_file) == bool(d.password_env):
             raise SystemExit(f"ews-gate: {d.name}: set exactly one of password_file, password_env")
+        if d.send_allow is not None and not all(
+                ADDR.match(a) or DOMAIN.match(a) for a in d.send_allow):
+            raise SystemExit(f"ews-gate: {d.name}: send_allow entries are 'user@host' or '@host'")
         if d.name in seen_names or d.token_sha256 in seen_tokens:
             raise SystemExit(f"ews-gate: {d.name}: duplicate name or token")
         seen_names.add(d.name)

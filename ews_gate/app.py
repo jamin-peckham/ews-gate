@@ -1,5 +1,9 @@
 """ews-gate: one URL, many mailboxes; each caller reaches only their own.
 
+Two doors, one gate: /mcp for MCP clients, /tools for scripts (GET /tools,
+POST /tools/<name> with a JSON body). Both run the same tools under the same
+send policy, lockout guard and per-denizen queue.
+
 The caller's bearer token is hashed and matched to a denizen. Each denizen has
 their own upstream MCP server object in this process (their own Exchange
 client, their own credentials, their own concurrency gate, their own MCP
@@ -32,6 +36,7 @@ from . import config as gate_config
 from .files import bytes_only
 from .front import HEADER
 from .guard import LockoutGuard
+from .policy import SendPolicy, apply as apply_policy
 
 log = logging.getLogger("ews_gate")
 
@@ -79,10 +84,69 @@ def build_tenant(cfg: gate_config.Config, d: gate_config.Denizen, specs: list[An
         stateless_http=False,
     )
     guard = LockoutGuard(d.name)
-    specs = guard.apply(specs)
-    register_mcp_tools(server, SpecRegistry(client, specs), specs, ToolGateway(settings))
+    # Guard outermost: the policy's own lookups (the original of a reply, a draft) count as logins too.
+    specs = guard.apply(apply_policy(specs, SendPolicy(d.name, d.send_allow)))
+    registry, gateway = SpecRegistry(client, specs), ToolGateway(settings)
+    register_mcp_tools(server, registry, specs, gateway)
     server.ews_guard = guard
+    # The same registry and queue serve /tools (scripts), so both doors share one policy and one queue.
+    server.ews_tools = (registry, gateway, {s.name: s for s in specs})
     return server
+
+
+MAX_BODY = 32 * 1024 * 1024   # attachments travel as base64 in the body
+
+
+async def _json(send: Any, status: int, payload: Any) -> None:
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"application/json")]})
+    await send({"type": "http.response.body", "body": json.dumps(payload, ensure_ascii=False).encode()})
+
+
+async def _read_body(receive: Any) -> bytes | None:
+    body = b""
+    while True:
+        message = await receive()
+        body += message.get("body", b"")
+        if len(body) > MAX_BODY:
+            return None
+        if not message.get("more_body"):
+            return body
+
+
+async def tools_endpoint(server: Any, name: str, scope: dict, receive: Any, send: Any) -> None:
+    """Plain HTTP for scripts: GET /tools lists them, POST /tools/<name> runs one with a JSON body.
+    Same tools, policy, guard and queue as /mcp; only the wire format differs."""
+    registry, gateway, specs = server.ews_tools
+    method = scope.get("method")
+    if not name:
+        if method != "GET":
+            await _json(send, 405, {"error": "method_not_allowed"})
+            return
+        await _json(send, 200, [{"name": s.name, "description": s.description, "read_only": s.read_only}
+                                for s in specs.values()])
+        return
+    spec = specs.get(name)
+    if spec is None:
+        await _json(send, 404, {"error": "not_found", "message": f"unknown tool: {name}"})
+        return
+    if method != "POST":
+        await _json(send, 405, {"error": "method_not_allowed", "message": "POST a JSON object"})
+        return
+    body = await _read_body(receive)
+    if body is None:
+        await _json(send, 413, {"error": "too_large"})
+        return
+    try:
+        arguments = json.loads(body or b"{}")
+    except ValueError:
+        arguments = None
+    if not isinstance(arguments, dict):
+        await _json(send, 400, {"error": "validation_error", "message": "body must be a JSON object"})
+        return
+    payload, is_error = await gateway.run(name, lambda: registry.call(name, arguments),
+                                          read_only=spec.read_only or spec.mailbox_read_only)
+    await _json(send, 422 if is_error else 200, payload)
 
 
 async def _plain(send: Any, status: int, body: bytes, headers: list[tuple[bytes, bytes]] = ()) -> None:
@@ -156,7 +220,12 @@ class Gate:
             else:
                 await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", b"Bearer")])
             return
-        name, _, app = tenant
+        name, server, app = tenant
+        if path == "/tools" or path.startswith("/tools/"):
+            tool = path[len("/tools/"):] if path.startswith("/tools/") else ""
+            log.info("denizen=%s via=%s tools=%s", name, via, tool or "list")
+            await tools_endpoint(server, tool, scope, receive, send)
+            return
         if path != "/mcp":
             await _plain(send, 404, b"Not found\n")
             return
@@ -177,8 +246,9 @@ def build_gate(config_path: str) -> Gate:
             if ident in by_email:
                 raise SystemExit(f"ews-gate: front identity {ident!r} given to two denizens")
             by_email[ident] = entry
-    log.info("ews-gate: %d denizens, %d tools each, front %s", len(tenants), len(specs),
-             "on" if cfg.front else "off")
+    log.info("ews-gate: %d denizens, %d tools each, front %s, send-limited: %s", len(tenants), len(specs),
+             "on" if cfg.front else "off",
+             ",".join(d.name for d in cfg.denizens if d.send_allow is not None) or "-")
     return Gate(tenants, front=cfg.front, by_email=by_email)
 
 

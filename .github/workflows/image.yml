@@ -17,6 +17,8 @@ jobs:
           from outlook_mcp.tool_specs import TOOL_SPECS
           from ews_gate.files import bytes_only
           specs = bytes_only(list(TOOL_SPECS)); print(len(specs), 'tools, bytes-only')"
+      - name: send policy and verdict cases
+        run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/policy_cases.py
       - name: push
         if: github.event_name != 'pull_request'
         run: |
