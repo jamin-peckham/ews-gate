@@ -1,0 +1,29 @@
+name: image
+on:
+  push: {branches: [main]}
+  pull_request:
+  workflow_dispatch:
+permissions: {contents: read, packages: write}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build
+        run: docker build -t ews-gate:ci .
+      - name: no tool takes a server path, every denizen loads
+        run: |
+          docker run --rm ews-gate:ci python -c "
+          from outlook_mcp.tool_specs import TOOL_SPECS
+          from ews_gate.files import bytes_only
+          specs = bytes_only(list(TOOL_SPECS)); print(len(specs), 'tools, bytes-only')"
+      - name: push
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          img=ghcr.io/${{ github.repository }}
+          docker tag ews-gate:ci $img:sha-${GITHUB_SHA::7}
+          docker tag ews-gate:ci $img:main
+          docker push $img:sha-${GITHUB_SHA::7}
+          docker push $img:main
+          docker inspect --format '{{index .RepoDigests 0}}' $img:main | tee -a "$GITHUB_STEP_SUMMARY"
