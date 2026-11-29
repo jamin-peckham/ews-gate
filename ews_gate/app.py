@@ -1,0 +1,168 @@
+"""ews-gate: one URL, many mailboxes; each caller reaches only their own.
+
+The caller's bearer token is hashed and matched to a denizen. Each denizen has
+their own upstream MCP server object in this process (their own Exchange
+client, their own credentials, their own concurrency gate, their own MCP
+sessions and attachment root). The gate never holds a credential that reaches
+more than one mailbox, and a session id minted for one denizen is unknown to
+every other.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import logging
+import os
+import secrets
+import sys
+from pathlib import Path
+from typing import Any
+
+import uvicorn
+from pydantic import TypeAdapter
+
+from outlook_mcp.config import Settings
+from outlook_mcp.exchange_client import ExchangeClient, build_default_backend
+from outlook_mcp.mcp_tools import ToolGateway, register_mcp_tools
+from outlook_mcp.server import ToolRegistry, configure_logging
+from outlook_mcp.tool_specs import TOOL_SPECS
+
+from . import config as gate_config
+from .files import bytes_only
+
+log = logging.getLogger("ews_gate")
+
+
+class SpecRegistry(ToolRegistry):
+    """Upstream's registry, but dispatching on our (bytes-only) spec list."""
+
+    def __init__(self, client: ExchangeClient, specs: list[Any]) -> None:
+        super().__init__(client)
+        self._specs = {spec.name: spec for spec in specs}
+        self._response_adapters = {
+            spec.name: TypeAdapter(spec.response_model)
+            for spec in specs
+            if spec.response_model is not None
+        }
+
+
+def tenant_settings(cfg: gate_config.Config, d: gate_config.Denizen) -> Settings:
+    root = cfg.data_dir / d.name
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    values: dict[str, Any] = {
+        **cfg.exchange,
+        "EXCHANGE_USERNAME": d.username,
+        "EXCHANGE_PASSWORD": d.password(),
+        "EXCHANGE_ATTACHMENT_ROOT": str(root.resolve()),
+        # Not localhost: FastMCP turns on DNS-rebinding protection for loopback
+        # hosts and would refuse our public Host header. The gate does auth.
+        "MCP_HTTP_HOST": "0.0.0.0",
+        "MCP_TRANSPORT": "stdio",  # upstream's own HTTP entry point is never used
+    }
+    if d.email:
+        values["EXCHANGE_EMAIL_ADDRESS"] = d.email
+    return Settings(_env_file=None, **values)  # type: ignore[call-arg]
+
+
+def build_tenant(cfg: gate_config.Config, d: gate_config.Denizen, specs: list[Any]) -> Any:
+    from mcp.server.fastmcp import FastMCP
+
+    settings = tenant_settings(cfg, d)
+    client = ExchangeClient(settings=settings, backend=build_default_backend(settings))
+    server = FastMCP(
+        "wick-ews",
+        instructions=f"Exchange mailbox of Wick denizen '{d.name}'. Attachments travel as base64.",
+        host=settings.mcp_http_host,
+        stateless_http=False,
+    )
+    register_mcp_tools(server, SpecRegistry(client, specs), specs, ToolGateway(settings))
+    return server
+
+
+async def _plain(send: Any, status: int, body: bytes, headers: list[tuple[bytes, bytes]] = ()) -> None:
+    await send({"type": "http.response.start", "status": status,
+                "headers": [(b"content-type", b"text/plain; charset=utf-8"), *headers]})
+    await send({"type": "http.response.body", "body": body})
+
+
+class Gate:
+    PUBLIC = {"/healthz", "/livez"}
+
+    def __init__(self, tenants: dict[str, tuple[str, Any, Any]]) -> None:
+        # token sha256 -> (denizen name, FastMCP server, its ASGI app)
+        self._tenants = tenants
+
+    @contextlib.asynccontextmanager
+    async def _running(self):
+        async with contextlib.AsyncExitStack() as stack:
+            for _, server, _ in self._tenants.values():
+                await stack.enter_async_context(server.session_manager.run())
+            yield
+
+    async def _lifespan(self, receive: Any, send: Any) -> None:
+        message = await receive()
+        assert message["type"] == "lifespan.startup"
+        try:
+            async with self._running():
+                await send({"type": "lifespan.startup.complete"})
+                message = await receive()  # wait for shutdown
+        except BaseException as exc:  # noqa: BLE001
+            await send({"type": "lifespan.startup.failed", "message": type(exc).__name__})
+            raise
+        await send({"type": "lifespan.shutdown.complete"})
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "lifespan":
+            await self._lifespan(receive, send)
+            return
+        if scope["type"] != "http":
+            return
+        path = scope.get("path", "")
+        if path in self.PUBLIC:
+            await _plain(send, 200, b"ok\n")
+            return
+        auth = dict(scope.get("headers") or []).get(b"authorization", b"")
+        tenant = None
+        if auth[:7].lower() == b"bearer ":
+            tenant = self._tenants.get(hashlib.sha256(auth[7:].strip()).hexdigest())
+        if tenant is None:
+            log.info("denied path=%s", path)
+            await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", b"Bearer")])
+            return
+        name, _, app = tenant
+        if path != "/mcp":
+            await _plain(send, 404, b"Not found\n")
+            return
+        log.info("denizen=%s method=%s", name, scope.get("method"))
+        await app(scope, receive, send)
+
+
+def build_gate(config_path: str) -> Gate:
+    cfg = gate_config.load(config_path)
+    specs = bytes_only(list(TOOL_SPECS))
+    tenants = {}
+    for d in cfg.denizens:
+        server = build_tenant(cfg, d, specs)
+        tenants[d.token_sha256] = (d.name, server, server.streamable_http_app())
+    log.info("ews-gate: %d denizens, %d tools each", len(tenants), len(specs))
+    return Gate(tenants)
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] == "token":
+        # ews-gate token: print a fresh token and the hash that goes in the config.
+        token = secrets.token_urlsafe(32)
+        print(json.dumps({"token": token, "token_sha256": hashlib.sha256(token.encode()).hexdigest()}))
+        return
+    # Reuse upstream's logging setup: it pins exchangelib's SOAP loggers silent.
+    configure_logging(Settings(_env_file=None, EXCHANGE_SERVER="x", EXCHANGE_USERNAME="x",  # type: ignore[call-arg]
+                               EXCHANGE_PASSWORD="x", LOG_LEVEL=os.environ.get("LOG_LEVEL", "INFO")))
+    logging.getLogger("ews_gate").setLevel(logging.INFO)
+    gate = build_gate(os.environ.get("EWS_GATE_CONFIG", "/etc/ews-gate/gate.toml"))
+    uvicorn.run(gate, host=os.environ.get("EWS_GATE_HOST", "0.0.0.0"),
+                port=int(os.environ.get("EWS_GATE_PORT", "8080")), access_log=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,16 @@
+[project]
+name = "ews-gate"
+version = "0.1.0"
+description = "Multi-denizen gateway for outlook-ews-mcp: one URL, each caller reaches only their own mailbox"
+requires-python = ">=3.12"
+dependencies = []   # runs inside upstream's locked venv (see Dockerfile)
+
+[project.scripts]
+ews-gate = "ews_gate.app:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ews_gate"]

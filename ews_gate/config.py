@@ -1,0 +1,90 @@
+"""Gate config: one TOML file naming every denizen and where their secrets live.
+
+    [exchange]                      # shared by every denizen; any upstream Settings alias
+    EXCHANGE_SERVER = "https://post.example.net/EWS/Exchange.asmx"
+    EXCHANGE_AUTH_TYPE = "NTLM"
+
+    [[denizen]]
+    name = "lichen"
+    username = "lichen2@example.net"     # DOMAIN\\user or UPN
+    email = "lichen@example.net"         # optional SMTP address
+    token_sha256 = "<hex>"               # sha256 of the caller's bearer token; never the token
+    password_file = "/run/secrets/ews/lichen"   # or password_env = "VAR"
+
+Tokens are stored only as hashes, so the file itself is not a secret.
+Passwords are never in this file.
+"""
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+@dataclass(frozen=True)
+class Denizen:
+    name: str
+    username: str
+    email: str | None
+    token_sha256: str
+    password_file: str | None = None
+    password_env: str | None = None
+
+    def password(self) -> str:
+        if self.password_file:
+            value = Path(self.password_file).read_text().rstrip("\n")
+        else:
+            value = os.environ.get(self.password_env or "", "")
+        if not value:
+            raise SystemExit(f"ews-gate: empty password for denizen {self.name!r}")
+        return value
+
+
+@dataclass(frozen=True)
+class Config:
+    exchange: dict[str, object]
+    denizens: tuple[Denizen, ...]
+    data_dir: Path
+
+
+def load(path: str | os.PathLike[str]) -> Config:
+    raw = tomllib.loads(Path(path).read_text())
+    exchange = dict(raw.get("exchange") or {})
+    if "EXCHANGE_SERVER" not in exchange:
+        raise SystemExit("ews-gate: [exchange] EXCHANGE_SERVER is required")
+    for banned in ("EXCHANGE_USERNAME", "EXCHANGE_PASSWORD", "EXCHANGE_IMPERSONATE_AS",
+                   "EXCHANGE_ATTACHMENT_ROOT", "MCP_HTTP_AUTH_TOKEN"):
+        if banned in exchange:
+            raise SystemExit(f"ews-gate: {banned} is per-denizen or gate-owned; not allowed in [exchange]")
+    denizens: list[Denizen] = []
+    seen_names: set[str] = set()
+    seen_tokens: set[str] = set()
+    for entry in raw.get("denizen") or []:
+        d = Denizen(
+            name=entry["name"],
+            username=entry["username"],
+            email=entry.get("email"),
+            token_sha256=entry["token_sha256"].lower(),
+            password_file=entry.get("password_file"),
+            password_env=entry.get("password_env"),
+        )
+        if not NAME.match(d.name):
+            raise SystemExit(f"ews-gate: bad denizen name {d.name!r}")
+        if not HEX64.match(d.token_sha256):
+            raise SystemExit(f"ews-gate: {d.name}: token_sha256 must be 64 hex chars")
+        if bool(d.password_file) == bool(d.password_env):
+            raise SystemExit(f"ews-gate: {d.name}: set exactly one of password_file, password_env")
+        if d.name in seen_names or d.token_sha256 in seen_tokens:
+            raise SystemExit(f"ews-gate: {d.name}: duplicate name or token")
+        seen_names.add(d.name)
+        seen_tokens.add(d.token_sha256)
+        denizens.append(d)
+    if not denizens:
+        raise SystemExit("ews-gate: no [[denizen]] entries")
+    data_dir = Path(raw.get("data_dir") or os.environ.get("EWS_GATE_DATA", "/data"))
+    return Config(exchange=exchange, denizens=tuple(denizens), data_dir=data_dir)
