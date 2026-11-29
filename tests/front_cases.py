@@ -21,6 +21,7 @@ password_env = "PW"
 name = "bob"
 username = "bob@x.invalid"
 email = "bob@x.invalid"
+front_emails = ["Me@Bob.invalid"]
 token_sha256 = "{'b'*64}"
 password_env = "PW"
 '''
@@ -37,7 +38,8 @@ def call(extra):
     logs.clear(); r=httpx.post("http://127.0.0.1:18090/mcp", json=INIT, headers={**H, **extra}); return r.status_code, [l for l in logs if "denizen=" in l]
 cases = {
  "valid alice": {"x-pomerium-jwt-assertion": tok()},
- "valid bob (case)": {"x-pomerium-jwt-assertion": tok(email="BOB@x.invalid")},
+ "bob via front_emails (case)": {"x-pomerium-jwt-assertion": tok(email="ME@bob.invalid")},
+ "bob's mailbox addr != front id": {"x-pomerium-jwt-assertion": tok(email="bob@x.invalid")},
  "wrong key": {"x-pomerium-jwt-assertion": tok(key=other)},
  "wrong audience": {"x-pomerium-jwt-assertion": tok(aud="evil.example.net")},
  "expired": {"x-pomerium-jwt-assertion": tok(exp=-120)},

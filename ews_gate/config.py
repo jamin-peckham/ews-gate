@@ -7,7 +7,8 @@
     [[denizen]]
     name = "lichen"
     username = "lichen2@example.net"     # DOMAIN\\user or UPN
-    email = "lichen@example.net"         # optional SMTP address
+    email = "lichen@example.net"         # optional: the mailbox's SMTP address (Exchange's business)
+    front_emails = ["me@example.net"]    # optional: identities a trusted front may vouch for (default: [email])
     token_sha256 = "<hex>"               # sha256 of the caller's bearer token; never the token
     password_file = "/run/secrets/ews/lichen"   # or password_env = "VAR"
 
@@ -34,6 +35,7 @@ class Denizen:
     token_sha256: str
     password_file: str | None = None
     password_env: str | None = None
+    front_emails: tuple[str, ...] = ()
 
     def password(self) -> str:
         if self.password_file:
@@ -73,6 +75,7 @@ def load(path: str | os.PathLike[str]) -> Config:
             token_sha256=entry["token_sha256"].lower(),
             password_file=entry.get("password_file"),
             password_env=entry.get("password_env"),
+            front_emails=tuple(e.lower() for e in entry.get("front_emails") or ()),
         )
         if not NAME.match(d.name):
             raise SystemExit(f"ews-gate: bad denizen name {d.name!r}")

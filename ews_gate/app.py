@@ -172,8 +172,11 @@ def build_gate(config_path: str) -> Gate:
         server = build_tenant(cfg, d, specs)
         entry = (d.name, server, server.streamable_http_app())
         tenants[d.token_sha256] = entry
-        if d.email:
-            by_email[d.email.lower()] = entry
+        # A front vouches for an identity (e.g. an Authelia email), which need not be the mailbox's own address.
+        for ident in d.front_emails or ((d.email.lower(),) if d.email else ()):
+            if ident in by_email:
+                raise SystemExit(f"ews-gate: front identity {ident!r} given to two denizens")
+            by_email[ident] = entry
     log.info("ews-gate: %d denizens, %d tools each, front %s", len(tenants), len(specs),
              "on" if cfg.front else "off")
     return Gate(tenants, front=cfg.front, by_email=by_email)
