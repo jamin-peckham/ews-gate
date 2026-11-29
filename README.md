@@ -14,6 +14,8 @@ in the Dockerfile and used as a library, not forked:
   which would let one denizen attach another's files. Every path argument becomes
   `{filename, content_base64}` (send, reply, forward, drafts, add_attachment), and `get_attachment` returns
   bytes. The gate refuses to start if any tool still takes a path.
+- **Lockout guard:** one rejected login closes the gate for that denizen until restart, so a stale password
+  costs AD one failed attempt, not one per tool call. Other denizens are unaffected.
 - **Cost:** ~80 MiB for the whole gate (measured with 2 denizens), not ~80 MiB per denizen.
 
 ## Run

@@ -30,6 +30,7 @@ from outlook_mcp.tool_specs import TOOL_SPECS
 
 from . import config as gate_config
 from .files import bytes_only
+from .guard import LockoutGuard
 
 log = logging.getLogger("ews_gate")
 
@@ -76,7 +77,10 @@ def build_tenant(cfg: gate_config.Config, d: gate_config.Denizen, specs: list[An
         host=settings.mcp_http_host,
         stateless_http=False,
     )
+    guard = LockoutGuard(d.name)
+    specs = guard.apply(specs)
     register_mcp_tools(server, SpecRegistry(client, specs), specs, ToolGateway(settings))
+    server.ews_guard = guard
     return server
 
 
@@ -88,6 +92,7 @@ async def _plain(send: Any, status: int, body: bytes, headers: list[tuple[bytes,
 
 class Gate:
     PUBLIC = {"/healthz", "/livez"}
+    # /healthz says the process is up; it never names denizens or touches Exchange.
 
     def __init__(self, tenants: dict[str, tuple[str, Any, Any]]) -> None:
         # token sha256 -> (denizen name, FastMCP server, its ASGI app)
