@@ -37,6 +37,7 @@ from .files import bytes_only
 from .front import HEADER
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
+from .tasks import task_specs
 
 log = logging.getLogger("ews_gate")
 
@@ -83,6 +84,8 @@ def build_tenant(cfg: gate_config.Config, d: gate_config.Denizen, specs: list[An
         host=settings.mcp_http_host,
         stateless_http=False,
     )
+    # Tasks are the gate's own tools (upstream has none); they need this tenant's client and name.
+    specs = [*specs, *task_specs(client, d.name, d.task_mailboxes)]
     guard = LockoutGuard(d.name)
     # Guard outermost: the policy's own lookups (the original of a reply, a draft) count as logins too.
     specs = guard.apply(apply_policy(specs, SendPolicy(d.name, d.send_allow)))
@@ -246,7 +249,7 @@ def build_gate(config_path: str) -> Gate:
             if ident in by_email:
                 raise SystemExit(f"ews-gate: front identity {ident!r} given to two denizens")
             by_email[ident] = entry
-    log.info("ews-gate: %d denizens, %d tools each, front %s, send-limited: %s", len(tenants), len(specs),
+    log.info("ews-gate: %d denizens, %d upstream tools + 6 task tools each, front %s, send-limited: %s", len(tenants), len(specs),
              "on" if cfg.front else "off",
              ",".join(d.name for d in cfg.denizens if d.send_allow is not None) or "-")
     return Gate(tenants, front=cfg.front, by_email=by_email)

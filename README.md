@@ -45,6 +45,8 @@ Config format: see `ews_gate/config.py`. Passwords come from `password_file` (a 
 `tests/e2e_client.py` covers: bad/missing token → 401; tool list and bytes-only schema; mailbox info and folders;
 attachment round trip through a draft (byte-identical, filename stripped of `../`); a ghost denizen gets
 an auth error and none of the real data; a session hijack across tokens → 404.
+`tests/task_cases.py` (offline) covers the task tools: specs, policy classification, error mapping without cause cycles, partial updates.
+`tests/e2e_tasks.py lichen|heron` (live, dev gate) creates, lists, changes, completes and hard-deletes one task.
 `tests/policy_cases.py` (offline, fake client) covers the send allow-list on every sending tool and the verdict.
 
 ## Later

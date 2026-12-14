@@ -221,7 +221,8 @@ QUIET = {"add_attachment", "categorize_email", "categorize_emails", "copy_email"
          "create_contact", "create_draft", "create_folder", "create_reply_draft", "delete_attachment",
          "delete_contact", "delete_email", "delete_emails", "delete_folder", "delete_inbox_rule",
          "get_attachment", "mark_email", "mark_emails", "move_email", "move_emails", "rename_folder",
-         "update_contact", "update_draft"}
+         "update_contact", "update_draft",
+         "create_task", "update_task", "complete_task"}   # the gate's own (tasks.py): no task assignment, so nothing is mailed
 
 
 def apply(specs: list[Any], policy: SendPolicy) -> list[Any]:

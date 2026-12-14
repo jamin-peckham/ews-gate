@@ -7,9 +7,12 @@
     [[denizen]]
     name = "lichen"
     username = "lichen2@example.net"     # DOMAIN\\user or UPN
-    email = "lichen@example.net"         # optional: the mailbox's SMTP address (Exchange's business)
+    email = "lichen@example.net"         # optional: the mailbox's SMTP address (Exchange's business). For an
+                                         # assistant (a delegate), the principal's: the gate signs in as
+                                         # username and opens this mailbox under the rights Exchange granted.
     front_emails = ["me@example.net"]    # optional: identities a trusted front may vouch for (default: [email])
     send_allow = ["jamin@example.net", "@example.net"]   # optional: who mail may go to (absent = anyone)
+    task_mailboxes = ["jamin@example.net"]   # optional: other mailboxes whose task folders list_task_folders shows
     token_sha256 = "<hex>"               # sha256 of the caller's bearer token; never the token
     password_file = "/run/secrets/ews/lichen"   # or password_env = "VAR"
 
@@ -40,6 +43,7 @@ class Denizen:
     password_env: str | None = None
     front_emails: tuple[str, ...] = ()
     send_allow: tuple[str, ...] | None = None   # None = unrestricted
+    task_mailboxes: tuple[str, ...] = ()
 
     def password(self) -> str:
         if self.password_file:
@@ -82,6 +86,7 @@ def load(path: str | os.PathLike[str]) -> Config:
             front_emails=tuple(e.lower() for e in entry.get("front_emails") or ()),
             send_allow=(None if entry.get("send_allow") is None
                         else tuple(a.strip().lower() for a in entry["send_allow"])),
+            task_mailboxes=tuple(m.strip().lower() for m in entry.get("task_mailboxes") or ()),
         )
         if not NAME.match(d.name):
             raise SystemExit(f"ews-gate: bad denizen name {d.name!r}")
@@ -92,6 +97,8 @@ def load(path: str | os.PathLike[str]) -> Config:
         if d.send_allow is not None and not all(
                 ADDR.match(a) or DOMAIN.match(a) for a in d.send_allow):
             raise SystemExit(f"ews-gate: {d.name}: send_allow entries are 'user@host' or '@host'")
+        if not all(ADDR.match(m) for m in d.task_mailboxes):
+            raise SystemExit(f"ews-gate: {d.name}: task_mailboxes entries are 'user@host'")
         if d.name in seen_names or d.token_sha256 in seen_tokens:
             raise SystemExit(f"ews-gate: {d.name}: duplicate name or token")
         seen_names.add(d.name)
