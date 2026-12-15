@@ -12,7 +12,16 @@ from ews_gate.policy import SendPolicy, apply
 SELF = "bot@wick.test"
 
 
+def fetch_sender(item_id, expected_type=None, only_fields=None):
+    if item_id == "sender-fails":
+        raise APIError("exchange_unavailable", "down")
+    who = {"behalf": "heron@wick.test", "same": "Jamin@Wick.test"}.get(item_id)
+    return NS(sender=NS(email_address=who, name="H") if who else None)
+
+
 class Fake:
+    backend = NS(_fetch_item=fetch_sender)
+
     def get_mailbox_info(self):
         return NS(email_address=SELF)
 
@@ -26,7 +35,7 @@ class Fake:
             base["cc"] = [{"email": "stranger@bad.test"}]
         if req.id == "draft-bad":
             base["bcc"] = [{"email": "evil@bad.test"}]
-        if req.id == "internal":
+        if req.id in ("internal", "behalf"):
             base["headers"] = {"X-MS-Exchange-Organization-AuthAs": "Internal", "Received": "x"}
         return models.EmailFull.model_validate(base)
 
@@ -126,6 +135,18 @@ r = ge(c, {"id": "phish", "include_headers": True})
 fail += not (r["sender_auth"] == "Anonymous" and r["headers"])
 r = ge(c, {"id": "plain"})
 fail += not (r["sender_auth"] == "unknown")
+
+# Send on Behalf: both names are Internal, so a different Sender must show; the same one (any case) must not.
+r = ge(c, {"id": "behalf"})
+fail += not (r["sender_auth"] == "Internal" and r["from"]["email"] == "jamin@wick.test"
+             and r["sender"]["email"] == "heron@wick.test")
+fail += not (wrapped["get_email"].response_model.model_validate(r).sender.email == "heron@wick.test")
+for same in ("same", "plain"):
+    fail += ge(c, {"id": same})["sender"] is not None
+try:  # unreadable sender: no answer, never a message that looks like the principal's own
+    ge(c, {"id": "sender-fails"}); fail += 1
+except APIError:
+    pass
 print("verdict cases done")
 print("FAILED" if fail else "all passed", fail)
 sys.exit(1 if fail else 0)

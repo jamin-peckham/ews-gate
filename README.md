@@ -31,6 +31,7 @@ in the Dockerfile and used as a library, not forked:
   Denizens without `send_allow` (humans) are unrestricted. Each send is logged with its recipient domains.
 - **Sender verdict:** `get_email` adds `sender_auth`, Exchange's `X-MS-Exchange-Organization-AuthAs`: `Internal`
   (a mailbox on this server that logged in) or `Anonymous` (from outside; the From line proves nothing).
+  It also adds `sender` when someone else sent the message on behalf of From (both are `Internal`); null when they are the same.
 - **Two doors:** `/mcp` for MCP clients; `/tools` for scripts (`GET /tools`, `POST /tools/<name>` with a JSON
   object, 200 with the result or 422 with `{error, message}`). Same tools, policy, guard and queue behind both.
 

@@ -26,6 +26,12 @@ Sender verdict. get_email results gain `sender_auth`: Exchange's own
 X-MS-Exchange-Organization-AuthAs header. "Internal" means a mailbox on this
 server that logged in; "Anonymous" means it came from outside and anyone could
 have written the From line.
+
+Sender. A delegate with Send on Behalf leaves two names on a message: From is
+the principal, Sender is the account that really sent it, and both are Internal.
+Upstream returns only From, so get_email also gains `sender`, set when it differs
+from From and null when they are the same. If it can't be read, get_email fails
+rather than let a delegate's note pass as the principal's own.
 """
 from __future__ import annotations
 
@@ -34,6 +40,7 @@ import logging
 from email.utils import getaddresses
 from typing import Any, Callable, Iterable
 
+from exchangelib import Message
 from outlook_mcp import models
 from outlook_mcp.errors import APIError
 
@@ -44,6 +51,8 @@ AUTH_HEADER = "x-ms-exchange-organization-authas"
 class EmailWithAuth(models.EmailFull):
     #: Exchange's verdict on the sender: "Internal", "Anonymous", or "unknown".
     sender_auth: str = "unknown"
+    #: Who really sent it, when that is not `from` (Send on Behalf); null when they are the same.
+    sender: models.EmailAddress | None = None
 
 
 def _addrs(value: Any) -> list[str]:
@@ -191,8 +200,18 @@ SENDING = {"send_email", "reply_email", "forward_email", "send_draft", "create_e
            "create_inbox_rule", "update_inbox_rule", "set_out_of_office"}
 
 
+def _other_sender(client: Any, item_id: str, from_: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The message's Sender when it is not its From. One small extra fetch: upstream drops the field."""
+    item = client.backend._fetch_item(item_id, expected_type=Message, only_fields=("author", "sender"))
+    sender = getattr(item, "sender", None)
+    email = getattr(sender, "email_address", None)
+    if not email or email.casefold() == str((from_ or {}).get("email", "")).casefold():
+        return None
+    return {"email": email, "name": getattr(sender, "name", None)}
+
+
 def with_verdict(spec: Any) -> Any:
-    """get_email returns Exchange's sender verdict; headers still only when asked for."""
+    """get_email returns Exchange's sender verdict and any other Sender; headers still only when asked for."""
     inner: Callable = spec.handler
 
     def handler(client: Any, arguments: dict[str, Any]) -> Any:
@@ -203,6 +222,7 @@ def with_verdict(spec: Any) -> Any:
         hdrs = result.get("headers") or {}
         verdict = next((v.strip() for k, v in hdrs.items() if k.lower() == AUTH_HEADER), "unknown")
         result["sender_auth"] = verdict
+        result["sender"] = _other_sender(client, result["id"], result.get("from"))
         if not wanted:
             result["headers"] = {}
         return result
@@ -211,7 +231,8 @@ def with_verdict(spec: Any) -> Any:
         spec, handler=handler, response_model=EmailWithAuth,
         description=spec.description + ". sender_auth is Exchange's verdict on the sender: "
         "\"Internal\" (a mailbox on this server that logged in) or \"Anonymous\" (from outside; "
-        "anyone could have written the From line).",
+        "anyone could have written the From line). sender is set when someone else sent it on behalf of "
+        "from: then it is the sender's word, not from's.",
     )
 
 
