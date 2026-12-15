@@ -47,9 +47,9 @@ async def main():
                 r, e = res(await c("update_task", {"id": tid})); print("empty update (want error)", e, r)
                 r, e = res(await c("get_task", {"id": "AAMkbogus"})); print("bogus id (want error)", e, r)
             finally:
-                r, e = res(await c("list_tasks", {"status": "all", "limit": 500}))
-                ids = [t["id"] for t in r if t["subject"] == SUBJ] if not e else [tid]
-                r, e = res(await c("delete_emails", {"ids": ids, "hard_delete": True})); print("cleanup", len(ids), e, r)
+                # By exact id: a search by subject missed it in a mailbox with more tasks than the limit (12-15).
+                r, e = res(await c("delete_emails", {"ids": [tid], "hard_delete": True})); print("cleanup", e, r)
+                r, e = res(await c("get_task", {"id": tid})); print("gone (want error)", e)
 
 
 asyncio.run(main())

@@ -254,7 +254,9 @@ class Tasks:
             elif req.status == "done":
                 qs = qs.filter(is_complete=True)
             if req.due_before is not None:
-                qs = qs.filter(due_date__lt=req.due_before)
+                # EWS counts a missing due date as "before" anything (seen 12-15), so set a floor too.
+                # (exchangelib's __exists raises TypeError on date-backed fields.)
+                qs = qs.filter(due_date__gte=dt.date(1900, 1, 1), due_date__lt=req.due_before)
             return [_summary(t) for t in qs.order_by("due_date")[: req.limit] if isinstance(t, Task)]
         except Exception as exc:  # noqa: BLE001
             self._fail(exc, req.folder_id or "tasks")
