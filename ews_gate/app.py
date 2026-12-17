@@ -37,6 +37,7 @@ from .files import bytes_only
 from .front import HEADER
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
+from .shared_calendar import install as fix_shared_calendar
 from .tasks import task_specs
 
 log = logging.getLogger("ews_gate")
@@ -77,6 +78,7 @@ def build_tenant(cfg: gate_config.Config, d: gate_config.Denizen, specs: list[An
     from mcp.server.fastmcp import FastMCP
 
     settings = tenant_settings(cfg, d)
+    fix_shared_calendar()
     client = ExchangeClient(settings=settings, backend=build_default_backend(settings))
     server = FastMCP(
         "wick-ews",
