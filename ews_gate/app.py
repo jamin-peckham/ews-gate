@@ -38,6 +38,7 @@ from .front import HEADER
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
 from .shared_calendar import install as fix_shared_calendar
+from . import calendar_write
 from .tasks import task_specs
 
 log = logging.getLogger("ews_gate")
@@ -240,7 +241,8 @@ class Gate:
 
 def build_gate(config_path: str) -> Gate:
     cfg = gate_config.load(config_path)
-    specs = bytes_only(list(TOOL_SPECS))
+    calendar_write.install()
+    specs = calendar_write.apply(bytes_only(list(TOOL_SPECS)))   # mailbox on the event writes (the Mayor 12-17)
     tenants, by_email = {}, {}
     for d in cfg.denizens:
         server = build_tenant(cfg, d, specs)
