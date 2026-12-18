@@ -14,16 +14,28 @@ def check(name, ok):
     print(("ok  " if ok else "FAIL"), name)
     if not ok: fails.append(name)
 
+# upstream's _account_for, stood in by the fake below (taken before install wraps it)
+BaseEWSBackend._account_for = lambda self, mailbox: self._upstream_account_for(mailbox)
 calendar_write.install(); calendar_write.install()   # twice: idempotent
 OWN, OTHER = NS(primary_smtp_address="me@wick-mail.net", calendar="own-cal"), NS(primary_smtp_address="bub@wick-mail.net")
 
-class Backend(CalendarOperationsMixin):
+LOCK = threading.Lock()   # upstream's _other_accounts_lock: not reentrant
+
+class Backend(CalendarOperationsMixin, BaseEWSBackend):
     def __init__(self):
         self._account = OWN; self.settings = NS(exchange_timezone_fallback=None); self.seen = []
-    def _account_for(self, mailbox):
-        assert self.account is OWN, "primary lookup saw the override"   # as upstream's _account_for does
-        return OTHER
+    def _upstream_account_for(self, mailbox):
+        # upstream: takes its lock, then reads self.account inside it
+        if not LOCK.acquire(timeout=2):
+            raise RuntimeError("deadlock: _account_for re-entered under its own lock")
+        try:
+            assert self.account is OWN, "primary lookup saw the override"
+        # upstream builds a separate Account even for the caller's own address
+            return OTHER if mailbox.casefold().startswith("bub@") else NS(primary_smtp_address=mailbox, calendar="own-cal-again")
+        finally:
+            LOCK.release()
     def _shared_calendar_folder(self, mailbox):
+        self._account_for(mailbox)   # as the gate's shared_calendar.py does, while the target is still set
         return f"shared-cal:{mailbox}"
     def _resolve_folder(self, cid):
         return NS(folder_class="IPF.Appointment", id=cid)
@@ -50,7 +62,7 @@ specs["create_event"].handler(client, {**EV, "mailbox": "bub@wick-mail.net"})
 check("mailbox: other account, its shared calendar", b.seen[-1] == ("bub@wick-mail.net", "shared-cal:bub@wick-mail.net"))
 check("override gone after the call", b.account is OWN)
 specs["create_event"].handler(client, {**EV, "mailbox": "ME@wick-mail.net"})
-check("own address as mailbox: own account", b.seen[-1][0] == "me@wick-mail.net")
+check("own address as mailbox: own account and own calendar, one Account", b.seen[-1] == ("me@wick-mail.net", "own-cal"))
 try:
     specs["create_event"].handler(client, {**EV, "mailbox": "bub@wick-mail.net", "calendar_id": "C"}); check("mailbox + calendar_id refused", False)
 except Exception as e:

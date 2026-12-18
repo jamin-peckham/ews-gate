@@ -59,11 +59,26 @@ def install() -> None:
 
     def _calendar_folder(self: Any, calendar_id: str | None, mailbox: str | None = None) -> Any:
         target = _TARGET.get()
-        if target and not calendar_id and not mailbox:
+        # Only for a mailbox other than the caller's own: naming your own would open it a second time, as a separate
+        # Account, and exchangelib refuses a folder from one Account for an item of the other (seen live 12-18).
+        if target and not calendar_id and not mailbox \
+                and target.casefold() != own_account(self).primary_smtp_address.casefold():
             mailbox = target
         return calendar_folder(self, calendar_id, mailbox)
 
+    account_for = BaseEWSBackend._account_for
+
+    def _account_for(self: Any, mailbox: str) -> Any:
+        # Upstream reads self.account inside its own (non-reentrant) lock. With the target still set, that read would
+        # call _account_for again and wait on the lock it holds: a call hung forever (seen live 12-18). Clear it here.
+        token = _TARGET.set(None)
+        try:
+            return account_for(self, mailbox)
+        finally:
+            _TARGET.reset(token)
+
     BaseEWSBackend.account = property(account)
+    BaseEWSBackend._account_for = _account_for
     CalendarOperationsMixin._calendar_folder = _calendar_folder
     BaseEWSBackend._ews_gate_target_aware = True
 
