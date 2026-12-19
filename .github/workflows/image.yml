@@ -19,6 +19,8 @@ jobs:
           specs = bytes_only(list(TOOL_SPECS)); print(len(specs), 'tools, bytes-only')"
       - name: send policy and verdict cases
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/policy_cases.py
+      - name: oauth cases
+        run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/oauth_cases.py
       - name: alias cases
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/alias_cases.py
       - name: calendar write cases

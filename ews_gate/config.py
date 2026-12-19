@@ -61,6 +61,7 @@ class Config:
     denizens: tuple[Denizen, ...]
     data_dir: Path
     front: object = None   # front.Front | None
+    oauth: object = None   # oauth.ResourceServer | None
 
 
 def load(path: str | os.PathLike[str]) -> Config:
@@ -108,5 +109,6 @@ def load(path: str | os.PathLike[str]) -> Config:
         raise SystemExit("ews-gate: no [[denizen]] entries")
     data_dir = Path(raw.get("data_dir") or os.environ.get("EWS_GATE_DATA", "/data"))
     from . import front as gate_front
+    from . import oauth as gate_oauth
     return Config(exchange=exchange, denizens=tuple(denizens), data_dir=data_dir,
-                  front=gate_front.load(raw.get("front")))
+                  front=gate_front.load(raw.get("front")), oauth=gate_oauth.load(raw.get("oauth")))

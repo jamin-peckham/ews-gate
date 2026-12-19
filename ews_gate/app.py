@@ -35,6 +35,7 @@ from outlook_mcp.tool_specs import TOOL_SPECS
 from . import config as gate_config
 from .files import bytes_only
 from .front import HEADER
+from .oauth import WELL_KNOWN, looks_like_jwt
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
 from .shared_calendar import install as fix_shared_calendar
@@ -167,11 +168,12 @@ class Gate:
     # /healthz says the process is up; it never names denizens or touches Exchange.
 
     def __init__(self, tenants: dict[str, tuple[str, Any, Any]], front: Any = None,
-                 by_email: dict[str, tuple[str, Any, Any]] | None = None) -> None:
+                 by_email: dict[str, tuple[str, Any, Any]] | None = None, oauth: Any = None) -> None:
         # token sha256 -> (denizen name, FastMCP server, its ASGI app)
         self._tenants = tenants
         self._front = front                # trusted identity-aware proxy, or None
         self._by_email = by_email or {}    # verified email -> same tuple
+        self._oauth = oauth                # OAuth resource server (Authelia access tokens), or None
 
     @contextlib.asynccontextmanager
     async def _running(self):
@@ -203,6 +205,16 @@ class Gate:
             await _plain(send, 200, b"ok\n")
             return
         headers = dict(scope.get("headers") or [])
+        host = headers.get(b"host", b"").decode("latin-1")
+        if self._oauth and (path == WELL_KNOWN or path.startswith(WELL_KNOWN + "/")):
+            body = self._oauth.metadata(host)
+            if body is None:
+                await _plain(send, 404, b"Not found\n")
+            else:
+                await send({"type": "http.response.start", "status": 200,
+                            "headers": [(b"content-type", b"application/json"), (b"cache-control", b"max-age=300")]})
+                await send({"type": "http.response.body", "body": body})
+            return
         tenant = None
         via = "token"
         assertion = headers.get(HEADER)
@@ -217,7 +229,15 @@ class Gate:
         else:
             auth = headers.get(b"authorization", b"")
             if auth[:7].lower() == b"bearer ":
-                tenant = self._tenants.get(hashlib.sha256(auth[7:].strip()).hexdigest())
+                bearer = auth[7:].strip()
+                if self._oauth and looks_like_jwt(bearer):
+                    via = "oauth"
+                    email = self._oauth.email(bearer)
+                    tenant = self._by_email.get(email) if email else None
+                    if email and tenant is None:
+                        log.info("oauth: %s is not a denizen", email.split("@")[0][:2] + "…")
+                else:
+                    tenant = self._tenants.get(hashlib.sha256(bearer).hexdigest())
         if tenant is None:
             seen = sorted(k.decode() for k in headers if k.startswith(b"x-pomerium") or k == b"authorization")
             log.info("denied path=%s via=%s headers=%s", path, via, ",".join(seen) or "-")
@@ -225,7 +245,8 @@ class Gate:
                 # 403, not 401: a front (Pomerium) reads a backend's 401 as "go find this backend's OAuth" and hangs.
                 await _plain(send, 403, b"Forbidden\n")
             else:
-                await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", b"Bearer")])
+                challenge = self._oauth.challenge(host) if self._oauth else b"Bearer"
+                await _plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", challenge)])
             return
         name, server, app = tenant
         if path == "/tools" or path.startswith("/tools/"):
@@ -254,10 +275,10 @@ def build_gate(config_path: str) -> Gate:
             if ident in by_email:
                 raise SystemExit(f"ews-gate: front identity {ident!r} given to two denizens")
             by_email[ident] = entry
-    log.info("ews-gate: %d denizens, %d upstream tools + 6 task tools + list_aliases each, front %s, send-limited: %s", len(tenants), len(specs),
-             "on" if cfg.front else "off",
+    log.info("ews-gate: %d denizens, %d upstream tools + 6 task tools + list_aliases each, front %s, oauth %s, send-limited: %s", len(tenants), len(specs),
+             "on" if cfg.front else "off", "on" if cfg.oauth else "off",
              ",".join(d.name for d in cfg.denizens if d.send_allow is not None) or "-")
-    return Gate(tenants, front=cfg.front, by_email=by_email)
+    return Gate(tenants, front=cfg.front, by_email=by_email, oauth=cfg.oauth)
 
 
 def main() -> None:
