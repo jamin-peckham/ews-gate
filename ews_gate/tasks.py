@@ -30,6 +30,8 @@ from outlook_mcp.errors import APIError, NotFoundError
 from outlook_mcp.mcp_tools import ToolSpec
 from outlook_mcp.models import ExchangeModel, dump_model
 
+from .fresh_folders import refresh
+
 # A fixed property set for Wick's stamps (generated once, 2026-12-14; never change it,
 # or the stamps already written become invisible).
 WICK_PROPSET = "9a4f6c1e-2b7d-4e8a-9c35-5d1e0b7f2a61"
@@ -200,7 +202,8 @@ class Tasks:
         raise mapped from exc
 
     def _task_folders(self, account: Any) -> list[tuple[Any, str]]:
-        default = account.tasks
+        default = account.tasks   # kept from the first look; the tree has its current name and count
+        default = account.root.get_folder(default) or default
         found = [(default, default.name)]
         seen = {default.id}
         try:   # full access: every task folder in the mailbox, wherever it was made
@@ -218,9 +221,12 @@ class Tasks:
     def _folder(self, account: Any, folder_id: str | None) -> Any:
         if folder_id is None:
             return account.tasks
-        for f, _ in self._task_folders(account):
-            if f.id == folder_id:
-                return f
+        for again in (False, True):   # unknown id: perhaps newer than our folder tree, so read it once more
+            if again:
+                refresh(account)
+            for f, _ in self._task_folders(account):
+                if f.id == folder_id:
+                    return f
         raise NotFoundError(folder_id)
 
     def _item(self, account: Any, item_id: str) -> Task:
@@ -236,6 +242,7 @@ class Tasks:
         for mb in mailboxes:
             try:
                 account = self._account(mb)
+                refresh(account)
                 default_id = account.tasks.id
                 for f, path in self._task_folders(account):
                     out.append(TaskFolder(id=f.id, name=f.name, mailbox=account.primary_smtp_address,

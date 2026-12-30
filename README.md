@@ -49,6 +49,7 @@ an auth error and none of the real data; a session hijack across tokens → 404.
 `tests/e2e_tasks.py lichen|heron` (live, dev gate) creates, lists, changes, completes and hard-deletes one task.
 `tests/calendar_cases.py` (offline, canned Exchange answers) covers another mailbox's calendar; with `upstream` it runs without
 our fix (`ews_gate/shared_calendar.py`), to see whether a new upstream pin still needs it.
+`tests/fresh_folder_cases.py` (offline) covers folders made, renamed or deleted outside the gate; `--red` runs it without the re-read.
 `tests/policy_cases.py` (offline, fake client) covers the send allow-list on every sending tool and the verdict.
 
 ## Later
