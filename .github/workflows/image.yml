@@ -29,6 +29,8 @@ jobs:
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/task_cases.py
       - name: shared calendar cases
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/calendar_cases.py
+      - name: cyclic cause cases
+        run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/cause_cases.py
       - name: push
         if: github.event_name != 'pull_request'
         run: |

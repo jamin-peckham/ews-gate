@@ -39,7 +39,7 @@ from .oauth import WELL_KNOWN, looks_like_jwt
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
 from .shared_calendar import install as fix_shared_calendar
-from . import calendar_write
+from . import calendar_write, causes
 from .tasks import task_specs
 from .aliases import alias_specs
 
@@ -93,7 +93,8 @@ def build_tenant(cfg: gate_config.Config, d: gate_config.Denizen, specs: list[An
     specs = [*specs, *task_specs(client, d.name, d.task_mailboxes), *alias_specs(client)]
     guard = LockoutGuard(d.name)
     # Guard outermost: the policy's own lookups (the original of a reply, a draft) count as logins too.
-    specs = guard.apply(apply_policy(specs, SendPolicy(d.name, d.send_allow)))
+    # causes outside even that: upstream's error logger never returns from a cyclic __cause__ chain.
+    specs = causes.apply(guard.apply(apply_policy(specs, SendPolicy(d.name, d.send_allow))))
     registry, gateway = SpecRegistry(client, specs), ToolGateway(settings)
     register_mcp_tools(server, registry, specs, gateway)
     server.ews_guard = guard
