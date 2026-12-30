@@ -3,7 +3,7 @@
 exchangelib reads a mailbox's folder tree once and keeps it on `account.root` for the life of
 the process, and the gate runs for weeks: a folder made in Outlook, OWA or Nine never showed up
 (seen 12-30, a task folder), and folder counts stood still. The tools that list folders re-read
-the tree first (two EWS calls); every other tool goes on using the tree the last listing left.
+the tree first (14 EWS requests, ~5 s on a large mailbox); every other tool goes on using the tree the last listing left.
 """
 from __future__ import annotations
 
