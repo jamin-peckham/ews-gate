@@ -71,6 +71,23 @@ check("metadata 404 for an unknown host", call("/.well-known/oauth-protected-res
 check("healthz", call("/healthz")[0] == 200)
 check("anything else 404", call("/mcp", ("host", A), ("authorization", "Bearer " + tok()))[0] == 404)
 
+# Authelia down: "try again", not "your token is bad", which could make a client throw its sign-in away
+def unavailable(r): return r[0] == 503 and b"www-authenticate" not in r[1] and b"retry-after" in r[1]
+class Broken(BaseHTTPRequestHandler):
+    def do_GET(self):   # /500: an error status; /html: a proxy's page with status 200; /drop: the connection closes mid-answer
+        if self.path == "/500": self.send_error(500); return
+        self.send_response(200); self.send_header("content-length", "9" if self.path == "/html" else "900"); self.end_headers(); self.wfile.write(b"<html>no\n")
+    def log_message(self, *a): pass
+bad = HTTPServer(("127.0.0.1", 0), Broken); threading.Thread(target=bad.serve_forever, daemon=True).start()
+warm = app
+for name, uri in [("refused connection", "http://127.0.0.1:1/jwks.json")] + [(n, f"http://127.0.0.1:{bad.server_port}/{n}") for n in ("500", "html", "drop")]:
+    app = verifier.load({**RAW, "jwks_uri": uri})
+    check(f"keys unreachable ({name}) -> 503, no sign-in challenge", unavailable(ask(tok())))
+    check(f"keys unreachable ({name}): no token and garbage are still 401", refused(ask()) and refused(ask("nope")))
+app = warm
+srv.shutdown(); srv.server_close()
+check("keys already cached: Authelia down changes nothing", ask(tok())[0] == 200 and refused(ask(tok(exp=1))))
+
 def refuses(**over):
     try: verifier.load({**RAW, **over})
     except SystemExit: return True

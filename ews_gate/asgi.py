@@ -10,6 +10,11 @@ async def plain(send: Any, status: int, body: bytes, headers: list[tuple[bytes, 
     await send({"type": "http.response.body", "body": body})
 
 
+async def unavailable(send: Any) -> None:
+    """The token can't be judged right now (oauth.KeysUnavailable). No challenge: signing in again wouldn't help."""
+    await plain(send, 503, b"Sign-in server unreachable, try again\n", [(b"retry-after", b"10")])
+
+
 async def metadata(send: Any, body: bytes | None) -> None:
     """RFC 9728 protected-resource metadata; None = not a host we serve."""
     if body is None:

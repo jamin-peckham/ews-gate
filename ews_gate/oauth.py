@@ -20,6 +20,7 @@ from every 401.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 from dataclasses import dataclass, field
@@ -29,6 +30,11 @@ import jwt
 
 log = logging.getLogger("ews_gate")
 WELL_KNOWN = "/.well-known/oauth-protected-resource"
+
+
+class KeysUnavailable(Exception):
+    """The authorization server's keys can't be fetched, so a token can't be judged. Answer 503, never 401:
+    a client may throw away a good sign-in over a 401."""
 
 
 @dataclass(frozen=True)
@@ -60,10 +66,15 @@ class ResourceServer:
         return f'Bearer resource_metadata="{u.scheme}://{u.netloc}{WELL_KNOWN}{u.path}"'.encode()
 
     def email(self, token: bytes) -> str | None:
-        """The verified email in an access token, or None if anything about it is off."""
+        """The verified email in an access token, or None if anything about it is off.
+        Raises KeysUnavailable when the token can't be judged."""
         try:
             raw = token.decode("ascii")
-            key = self._jwks.get_signing_key_from_jwt(raw).key
+            try:
+                key = self._jwks.get_signing_key_from_jwt(raw).key
+            except (jwt.PyJWKClientConnectionError, OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+                log.warning("oauth: can't fetch the signing keys (%s)", type(exc).__name__)
+                raise KeysUnavailable from exc
             claims = jwt.decode(raw, key, algorithms=["RS256", "ES256", "PS256"], audience=list(self.audiences),
                                 issuer=self.issuer, options={"require": ["exp", "iss", "aud"]}, leeway=30)
         except (jwt.PyJWTError, UnicodeDecodeError, ValueError) as exc:
@@ -92,4 +103,4 @@ def load(raw: dict | None) -> ResourceServer | None:
         raise SystemExit(f"ews-gate: [oauth] needs {', '.join(need)}")
     return ResourceServer(issuer=raw["issuer"], jwks_uri=raw["jwks_uri"], resources=tuple(raw["resources"]),
                           audiences=tuple(raw["audiences"]), groups=tuple(raw["groups"]),
-                          _jwks=jwt.PyJWKClient(raw["jwks_uri"], cache_keys=True, lifespan=3600))
+                          _jwks=jwt.PyJWKClient(raw["jwks_uri"], cache_keys=True, lifespan=3600, timeout=5))

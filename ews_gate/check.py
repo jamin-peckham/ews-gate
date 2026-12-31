@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import oauth
-from .asgi import metadata, plain
+from .asgi import metadata, plain, unavailable
 
 log = logging.getLogger("ews_gate")
 
@@ -60,8 +60,13 @@ class Check:
                 return
             auth = values(b"authorization")
             # In a thread: a JWKS fetch blocks, and /healthz must keep answering.
-            if (len(auth) == 1 and auth[0][:7].lower() == b"bearer "
-                    and await asyncio.to_thread(server.email, auth[0][7:].strip())):
+            try:
+                ok = (len(auth) == 1 and auth[0][:7].lower() == b"bearer "
+                      and await asyncio.to_thread(server.email, auth[0][7:].strip()))
+            except oauth.KeysUnavailable:
+                await unavailable(send)
+                return
+            if ok:
                 await plain(send, 200, b"ok\n")
             else:
                 await plain(send, 401, b"Unauthorized\n", [(b"www-authenticate", server.challenge(hosts[0].decode("latin-1")))])

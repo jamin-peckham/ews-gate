@@ -35,8 +35,8 @@ from outlook_mcp.tool_specs import TOOL_SPECS
 from . import config as gate_config
 from .files import bytes_only
 from .front import HEADER
-from .asgi import metadata, plain as _plain
-from .oauth import WELL_KNOWN, looks_like_jwt
+from .asgi import metadata, plain as _plain, unavailable
+from .oauth import WELL_KNOWN, KeysUnavailable, looks_like_jwt
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
 from .shared_calendar import install as fix_shared_calendar
@@ -222,7 +222,11 @@ class Gate:
                 bearer = auth[7:].strip()
                 if self._oauth and looks_like_jwt(bearer):
                     via = "oauth"
-                    email = self._oauth.email(bearer)
+                    try:
+                        email = self._oauth.email(bearer)
+                    except KeysUnavailable:
+                        await unavailable(send)
+                        return
                     tenant = self._by_email.get(email) if email else None
                     if email and tenant is None:
                         log.info("oauth: %s is not a denizen", email.split("@")[0][:2] + "…")
