@@ -35,7 +35,8 @@ from outlook_mcp.tool_specs import TOOL_SPECS
 from . import config as gate_config
 from .files import bytes_only
 from .front import HEADER
-from .oauth import WELL_KNOWN, looks_like_jwt
+from .asgi import metadata, plain as _plain, unavailable
+from .oauth import WELL_KNOWN, KeysUnavailable, looks_like_jwt
 from .guard import LockoutGuard
 from .policy import SendPolicy, apply as apply_policy
 from .shared_calendar import install as fix_shared_calendar
@@ -158,12 +159,6 @@ async def tools_endpoint(server: Any, name: str, scope: dict, receive: Any, send
     await _json(send, 422 if is_error else 200, payload)
 
 
-async def _plain(send: Any, status: int, body: bytes, headers: list[tuple[bytes, bytes]] = ()) -> None:
-    await send({"type": "http.response.start", "status": status,
-                "headers": [(b"content-type", b"text/plain; charset=utf-8"), *headers]})
-    await send({"type": "http.response.body", "body": body})
-
-
 class Gate:
     PUBLIC = {"/healthz", "/livez"}
     # /healthz says the process is up; it never names denizens or touches Exchange.
@@ -208,13 +203,7 @@ class Gate:
         headers = dict(scope.get("headers") or [])
         host = headers.get(b"host", b"").decode("latin-1")
         if self._oauth and (path == WELL_KNOWN or path.startswith(WELL_KNOWN + "/")):
-            body = self._oauth.metadata(host)
-            if body is None:
-                await _plain(send, 404, b"Not found\n")
-            else:
-                await send({"type": "http.response.start", "status": 200,
-                            "headers": [(b"content-type", b"application/json"), (b"cache-control", b"max-age=300")]})
-                await send({"type": "http.response.body", "body": body})
+            await metadata(send, self._oauth.metadata(host))
             return
         tenant = None
         via = "token"
@@ -233,7 +222,11 @@ class Gate:
                 bearer = auth[7:].strip()
                 if self._oauth and looks_like_jwt(bearer):
                     via = "oauth"
-                    email = self._oauth.email(bearer)
+                    try:
+                        email = self._oauth.email(bearer)
+                    except KeysUnavailable:
+                        await unavailable(send)
+                        return
                     tenant = self._by_email.get(email) if email else None
                     if email and tenant is None:
                         log.info("oauth: %s is not a denizen", email.split("@")[0][:2] + "…")

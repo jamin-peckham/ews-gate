@@ -7,6 +7,7 @@ dependencies = []   # runs inside upstream's locked venv (see Dockerfile)
 
 [project.scripts]
 ews-gate = "ews_gate.app:main"
+mcp-check = "ews_gate.check:main"
 
 [build-system]
 requires = ["setuptools>=68"]
