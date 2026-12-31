@@ -21,6 +21,8 @@ jobs:
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/policy_cases.py
       - name: oauth cases
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/oauth_cases.py
+      - name: mcp-check cases
+        run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/check_cases.py
       - name: alias cases
         run: docker run --rm -v "$PWD/tests:/t:ro" ews-gate:ci python /t/alias_cases.py
       - name: calendar write cases

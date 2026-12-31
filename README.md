@@ -51,6 +51,8 @@ an auth error and none of the real data; a session hijack across tokens → 404.
 our fix (`ews_gate/shared_calendar.py`), to see whether a new upstream pin still needs it.
 `tests/fresh_folder_cases.py` (offline) covers folders made, renamed or deleted outside the gate; `--red` runs it without the re-read.
 `tests/policy_cases.py` (offline, fake client) covers the send allow-list on every sending tool and the verdict.
+`tests/check_cases.py` (offline) covers `mcp-check`, the second entry point: the same OAuth check as a forwardAuth verifier
+for MCP servers with no caller auth of their own (`ews_gate/check.py`).
 
 ## Later
 Authelia OIDC: accept Authelia-issued access tokens next to static ones, mapping a claim to a denizen,
